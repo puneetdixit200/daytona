@@ -16,6 +16,9 @@ import (
 var proxyTransport = &http.Transport{
 	MaxIdleConns:        100,
 	MaxIdleConnsPerHost: 100,
+	// Evict idle keep-alives so reverse-proxy callers can't reuse a
+	// connection to a sandbox daemon that was torn down out of band.
+	IdleConnTimeout: 90 * time.Second,
 	DialContext: (&net.Dialer{
 		KeepAlive: 30 * time.Second,
 	}).DialContext,

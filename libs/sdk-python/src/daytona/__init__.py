@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from daytona_api_client import SandboxListSortDirection, SandboxListSortField, SandboxState
+    from daytona_api_client_async import SandboxClass
     from daytona_toolbox_api_client import SessionExecuteResponse
 
     from ._async.computer_use import AsyncComputerUse, AsyncDisplay, AsyncKeyboard, AsyncMouse, AsyncScreenshot
@@ -75,6 +76,7 @@ __all__ = [
     "CodeRunParams",
     "Sandbox",
     "Resources",
+    "SandboxClass",
     "SandboxState",
     "SandboxListSortField",
     "SandboxListSortDirection",
@@ -127,6 +129,7 @@ __all__ = [
 
 # Mapping of symbol name -> (absolute module path, attribute name) for external packages
 _EXTERNAL_IMPORTS: dict[str, tuple[str, str]] = {
+    "SandboxClass": ("daytona_api_client_async.models.sandbox_class", "SandboxClass"),
     "SandboxState": ("daytona_api_client.models.sandbox_state", "SandboxState"),
     "SandboxListSortField": ("daytona_api_client.models.sandbox_list_sort_field", "SandboxListSortField"),
     "SandboxListSortDirection": (

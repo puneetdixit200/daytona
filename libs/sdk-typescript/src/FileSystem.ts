@@ -400,6 +400,15 @@ export class FileSystem {
               if (fileStreamEnded) return
               if (!progress.destroyed) progress.destroy(err)
             })
+            // pipe() does not forward 'close'. If the upstream connection
+            // drops, busboy may close the fileStream without 'end', leaving
+            // the progress Transform dangling. Propagate close → end so the
+            // caller's stream always terminates.
+            fileStream.once('close', () => {
+              if (!progress.writableFinished && !progress.destroyed) {
+                progress.end()
+              }
+            })
             resolvedStream = progress
           } else {
             resolvedStream = fileStream as Readable

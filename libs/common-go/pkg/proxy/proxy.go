@@ -4,10 +4,13 @@
 package proxy
 
 import (
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -35,10 +38,26 @@ type ProxyOption func(*proxyConfig)
 
 type proxyConfig struct {
 	transport http.RoundTripper
+	label     string
 }
 
 func WithTransport(t http.RoundTripper) ProxyOption {
 	return func(c *proxyConfig) { c.transport = t }
+}
+
+func WithLabel(label string) ProxyOption {
+	return func(c *proxyConfig) { c.label = label }
+}
+
+type countingResponseWriter struct {
+	gin.ResponseWriter
+	bytesWritten atomic.Int64
+}
+
+func (w *countingResponseWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	w.bytesWritten.Add(int64(n))
+	return n, err
 }
 
 // ProxyRequest handles proxying requests to a sandbox's container
@@ -93,6 +112,44 @@ func NewProxyRequestHandler(getProxyTarget func(*gin.Context) (targetUrl *url.UR
 			ModifyResponse: modifyResponse,
 		}
 
-		reverseProxy.ServeHTTP(ctx.Writer, ctx.Request)
+		isMultipart := false
+		var crw *countingResponseWriter
+
+		origModify := reverseProxy.ModifyResponse
+		reverseProxy.ModifyResponse = func(res *http.Response) error {
+			ct := res.Header.Get("Content-Type")
+			if strings.Contains(strings.ToLower(ct), "multipart/") {
+				isMultipart = true
+			}
+			if origModify != nil {
+				return origModify(res)
+			}
+			return nil
+		}
+
+		reverseProxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, err error) {
+			label := cfg.label
+			if label == "" {
+				label = "proxy"
+			}
+			slog.Error("[MULTIPART-DEBUG] "+label+": proxy error",
+				"path", req.URL.Path, "error", err)
+			rw.WriteHeader(http.StatusBadGateway)
+		}
+
+		crw = &countingResponseWriter{ResponseWriter: ctx.Writer}
+		ctx.Writer = crw
+		reverseProxy.ServeHTTP(crw, ctx.Request)
+
+		if isMultipart {
+			label := cfg.label
+			if label == "" {
+				label = "proxy"
+			}
+			slog.Info("[MULTIPART-DEBUG] "+label+": response relayed",
+				"path", ctx.Request.URL.Path,
+				"status", crw.Status(),
+				"bytesWritten", crw.bytesWritten.Load())
+		}
 	}
 }

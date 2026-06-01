@@ -218,7 +218,7 @@ func StartProxy(ctx context.Context, config *config.Config) error {
 					return nil
 				}
 
-				common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, modifyResponse)(ctx)
+				common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, modifyResponse, common_proxy.WithLabel("proxy→runner"))(ctx)
 				return
 			}
 
@@ -232,7 +232,7 @@ func StartProxy(ctx context.Context, config *config.Config) error {
 			return
 		}
 
-		common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, nil)(ctx)
+		common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, nil, common_proxy.WithLabel("proxy→runner"))(ctx)
 	})
 
 	httpServer := &http.Server{

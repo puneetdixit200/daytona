@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"log/slog"
+
 	"github.com/daytonaio/daemon/pkg/common"
 	"github.com/gin-gonic/gin"
 )
@@ -36,6 +38,17 @@ func (cw *ctxWriter) Write(p []byte) (int, error) {
 	default:
 	}
 	return cw.w.Write(p)
+}
+
+type countingWriter struct {
+	w     io.Writer
+	bytes int64
+}
+
+func (cw *countingWriter) Write(p []byte) (int, error) {
+	n, err := cw.w.Write(p)
+	cw.bytes += int64(n)
+	return n, err
 }
 
 // DownloadFiles godoc
@@ -63,7 +76,8 @@ func DownloadFiles(c *gin.Context) {
 	c.Status(http.StatusOK)
 	c.Header("Content-Type", fmt.Sprintf("multipart/form-data; boundary=%s", boundary))
 
-	mw := multipart.NewWriter(c.Writer)
+	cw := &countingWriter{w: c.Writer}
+	mw := multipart.NewWriter(cw)
 	if err := mw.SetBoundary(boundary); err != nil {
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{
 			"error": "failed to set multipart boundary",
@@ -86,15 +100,20 @@ func DownloadFiles(c *gin.Context) {
 			// Mid-part failure: end the response now so the client's truncation
 			// guard surfaces this loudly instead of as a successful short file.
 			_ = c.Error(err)
+			slog.Error("[MULTIPART-DEBUG] daemon: mid-part write failed",
+				"path", path, "bytesWritten", cw.bytes, "error", err)
 			return
 		}
 		f.Close()
 	}
 
-	if err := mw.Close(); err != nil {
-		_ = c.Error(fmt.Errorf("close multipart writer: %w", err))
+	closeErr := mw.Close()
+	if closeErr != nil {
+		_ = c.Error(fmt.Errorf("close multipart writer: %w", closeErr))
 	}
 	flushResponse(c)
+	slog.Info("[MULTIPART-DEBUG] daemon: response complete",
+		"paths", req.Paths, "bytesWritten", cw.bytes, "closeErr", closeErr)
 }
 
 func flushResponse(c *gin.Context) {

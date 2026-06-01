@@ -13,15 +13,32 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var proxyTransport = &http.Transport{
+var defaultTransport = &http.Transport{
 	MaxIdleConns:        100,
 	MaxIdleConnsPerHost: 100,
-	// Evict idle keep-alives so reverse-proxy callers can't reuse a
-	// connection to a sandbox daemon that was torn down out of band.
-	IdleConnTimeout: 10 * time.Second,
+	IdleConnTimeout:     90 * time.Second,
 	DialContext: (&net.Dialer{
 		KeepAlive: 30 * time.Second,
 	}).DialContext,
+}
+
+// EphemeralTransport is for proxying to short-lived upstreams (sandbox daemons)
+// where connection reuse is unsafe because the upstream can disappear at any time.
+var EphemeralTransport = &http.Transport{
+	DisableKeepAlives: true,
+	DialContext: (&net.Dialer{
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+}
+
+type ProxyOption func(*proxyConfig)
+
+type proxyConfig struct {
+	transport http.RoundTripper
+}
+
+func WithTransport(t http.RoundTripper) ProxyOption {
+	return func(c *proxyConfig) { c.transport = t }
 }
 
 // ProxyRequest handles proxying requests to a sandbox's container
@@ -39,7 +56,12 @@ var proxyTransport = &http.Transport{
 //	@Failure		409			{object}	string	"Sandbox container conflict"
 //	@Failure		500			{object}	string	"Internal server error"
 //	@Router			/workspaces/{workspaceId}/{projectId}/toolbox/{path} [get]
-func NewProxyRequestHandler(getProxyTarget func(*gin.Context) (targetUrl *url.URL, extraHeaders map[string]string, err error), modifyResponse func(*http.Response) error) gin.HandlerFunc {
+func NewProxyRequestHandler(getProxyTarget func(*gin.Context) (targetUrl *url.URL, extraHeaders map[string]string, err error), modifyResponse func(*http.Response) error, opts ...ProxyOption) gin.HandlerFunc {
+	cfg := proxyConfig{transport: defaultTransport}
+	for _, o := range opts {
+		o(&cfg)
+	}
+
 	return func(ctx *gin.Context) {
 		target, extraHeaders, err := getProxyTarget(ctx)
 		if err != nil {
@@ -67,7 +89,7 @@ func NewProxyRequestHandler(getProxyTarget func(*gin.Context) (targetUrl *url.UR
 					req.Header.Add(key, value)
 				}
 			},
-			Transport:      proxyTransport,
+			Transport:      cfg.transport,
 			ModifyResponse: modifyResponse,
 		}
 

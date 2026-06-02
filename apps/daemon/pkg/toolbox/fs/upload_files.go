@@ -6,6 +6,7 @@ package fs
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,6 +31,8 @@ type fileResult struct {
 //
 //	@id				UploadFiles
 func UploadFiles(c *gin.Context) {
+	enableFullDuplex(c)
+
 	reader, err := c.Request.MultipartReader()
 	if err != nil {
 		drainBody(c)
@@ -48,6 +51,7 @@ func UploadFiles(c *gin.Context) {
 		}
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("reading part: %v", err))
+			slog.Error("[UPLOAD-DEBUG] NextPart error", "error", err)
 			break
 		}
 
@@ -94,6 +98,7 @@ func UploadFiles(c *gin.Context) {
 			n, copyErr := io.Copy(f, part)
 			if copyErr != nil {
 				errs = append(errs, fmt.Sprintf("%s: write: %v", dest, copyErr))
+				slog.Error("[UPLOAD-DEBUG] io.Copy failed", "dest", dest, "bytesWritten", n, "error", copyErr)
 			}
 			// Inspect Close() — on FUSE-backed filesystems (e.g. mount-s3 for
 			// volume mounts) the actual remote write/CompleteMultipartUpload
@@ -113,10 +118,12 @@ func UploadFiles(c *gin.Context) {
 	drainBody(c)
 
 	if len(errs) > 0 {
+		slog.Error("[UPLOAD-DEBUG] upload completed with errors", "errors", errs, "files", files)
 		c.JSON(http.StatusBadRequest, gin.H{"errors": errs, "files": files})
 		return
 	}
 
+	slog.Info("[UPLOAD-DEBUG] upload completed OK", "files", files)
 	c.JSON(http.StatusOK, gin.H{"files": files})
 }
 
@@ -126,6 +133,14 @@ func UploadFiles(c *gin.Context) {
 // the response, producing 'unexpected EOF' on the proxy side.
 func drainBody(c *gin.Context) {
 	_, _ = io.Copy(io.Discard, c.Request.Body)
+}
+
+// enableFullDuplex allows the handler to write a response while the client is
+// still sending the request body. Without this, Go's HTTP/1.1 server may RST
+// the connection before the reverse proxy finishes reading the response.
+func enableFullDuplex(c *gin.Context) {
+	rc := http.NewResponseController(c.Writer)
+	_ = rc.EnableFullDuplex()
 }
 
 func extractIndex(fieldName string) string {

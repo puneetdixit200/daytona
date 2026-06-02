@@ -23,6 +23,7 @@ import (
 //
 //	@id				UploadFile
 func UploadFile(c *gin.Context) {
+	enableFullDuplex(c)
 	defer drainBody(c)
 
 	path := c.Query("path")

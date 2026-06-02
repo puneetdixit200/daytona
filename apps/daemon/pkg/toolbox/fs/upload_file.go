@@ -23,6 +23,8 @@ import (
 //
 //	@id				UploadFile
 func UploadFile(c *gin.Context) {
+	defer drainBody(c)
+
 	path := c.Query("path")
 	if path == "" {
 		c.AbortWithError(http.StatusBadRequest, errors.New("path is required"))

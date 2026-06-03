@@ -10,6 +10,10 @@ import httpx
 
 DEFAULT_POOL_SIZE = 250
 
+# WS upgrades share this keep-alive pool with REST and can occasionally fail the
+# TLS handshake on a stale/concurrent connection; retries re-establish on a fresh one.
+CONNECT_RETRIES = 3
+
 # TCP three-way handshake cap (httpx ``connect`` / aiohttp ``sock_connect``).
 # Matches aiohttp's session DEFAULT_TIMEOUT.sock_connect so streaming callers
 # and regular REST calls share the same TCP budget.
@@ -46,11 +50,13 @@ def request_timeout(timeout: float) -> httpx.Timeout:
 
 
 def build_async_http_client(pool_size: int | None = DEFAULT_POOL_SIZE) -> httpx.AsyncClient:
-    return httpx.AsyncClient(limits=_build_limits(pool_size), timeout=_build_timeout())
+    transport = httpx.AsyncHTTPTransport(retries=CONNECT_RETRIES, limits=_build_limits(pool_size))
+    return httpx.AsyncClient(transport=transport, timeout=_build_timeout())
 
 
 def build_sync_http_client(pool_size: int | None = DEFAULT_POOL_SIZE) -> httpx.Client:
-    client = httpx.Client(limits=_build_limits(pool_size), timeout=_build_timeout())
+    transport = httpx.HTTPTransport(retries=CONNECT_RETRIES, limits=_build_limits(pool_size))
+    client = httpx.Client(transport=transport, timeout=_build_timeout())
     _attach_self_finalizer(client)
     return client
 

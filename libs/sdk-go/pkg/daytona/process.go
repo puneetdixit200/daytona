@@ -6,6 +6,7 @@ package daytona
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/daytonaio/daytona/libs/sdk-go/pkg/common"
@@ -1036,22 +1037,42 @@ func (p *ProcessService) CreatePty(ctx context.Context, id string, opts ...func(
 	return withInstrumentation(ctx, p.otel, "Process", "CreatePty", func(ctx context.Context) (*PtyHandle, error) {
 		createOpts := options.Apply(opts...)
 
-		// Convert to CreatePtySession options
-		sessionOpts := []func(*options.PtySession){}
+		// Build query params for single-roundtrip create-connect endpoint
+		cols := 80
+		rows := 24
 		if createOpts.PtySize != nil {
-			sessionOpts = append(sessionOpts, options.WithPtySize(*createOpts.PtySize))
+			cols = createOpts.PtySize.Cols
+			rows = createOpts.PtySize.Rows
 		}
+
+		httpURL := p.toolboxClient.GetConfig().Servers[0].URL
+		wsURL := common.ConvertToWebSocketURL(httpURL)
+
+		params := fmt.Sprintf("id=%s&cols=%d&rows=%d", id, cols, rows)
 		if createOpts.Env != nil {
-			sessionOpts = append(sessionOpts, options.WithPtyEnv(createOpts.Env))
+			if envJSON, err := json.Marshal(createOpts.Env); err == nil {
+				params += "&envs=" + string(envJSON)
+			}
 		}
 
-		// Create the PTY session
-		_, err := p.CreatePtySession(ctx, id, sessionOpts...)
+		headers := make(map[string][]string)
+		cfg := p.toolboxClient.GetConfig()
+		for key, value := range cfg.DefaultHeader {
+			headers[key] = []string{value}
+		}
+
+		conn, _, err := websocket.DefaultDialer.DialContext(ctx, fmt.Sprintf("%s/process/pty/create-connect?%s", wsURL, params), headers)
 		if err != nil {
-			return nil, err
+			return nil, errors.NewDaytonaError(fmt.Sprintf("Failed to create and connect PTY: %v", err), 0, nil)
 		}
 
-		// Connect to the session
-		return p.ConnectPty(ctx, id)
+		resizeHandler := func(ctx context.Context, c, r int) (*types.PtySessionInfo, error) {
+			return p.ResizePtySession(ctx, id, types.PtySize{Cols: c, Rows: r})
+		}
+		killHandler := func(ctx context.Context) error {
+			return p.KillPtySession(ctx, id)
+		}
+
+		return newPtyHandle(conn, id, resizeHandler, killHandler), nil
 	})
 }

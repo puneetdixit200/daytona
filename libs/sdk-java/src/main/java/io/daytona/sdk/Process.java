@@ -290,17 +290,30 @@ public class Process {
      */
     public PtyHandle createPty(PtyCreateOptions options) {
         PtyCreateOptions createOptions = options == null ? new PtyCreateOptions() : options;
-        PtyCreateRequest request = new PtyCreateRequest()
-                .id(createOptions.getId())
-                .cols(createOptions.getCols())
-                .rows(createOptions.getRows());
-
-        PtyCreateResponse response = ExceptionMapper.callToolbox(() -> processApi.createPtySession(request));
-        if (response == null || response.getSessionId() == null || response.getSessionId().isEmpty()) {
-            throw new DaytonaException("Failed to create PTY session");
+        String id = createOptions.getId();
+        if (id == null || id.isEmpty()) {
+            throw new DaytonaException("PTY session ID is required");
         }
 
-        return connectPty(response.getSessionId(), createOptions);
+        String wsUrl = buildPtyCreateConnectUrl(
+                sandbox.getToolboxApiClient().getBasePath(),
+                id,
+                createOptions.getCols(),
+                createOptions.getRows()
+        );
+        Request wsRequest = new Request.Builder()
+                .url(wsUrl)
+                .addHeader("Authorization", "Bearer " + sandbox.getApiKey())
+                .build();
+
+        return new PtyHandle(
+                sandbox.getToolboxApiClient().getHttpClient(),
+                wsRequest,
+                id,
+                this::resizePtySession,
+                this::killPtySession,
+                createOptions.getOnData()
+        );
     }
 
     /**
@@ -397,6 +410,16 @@ public class Process {
                 .replaceFirst("^https://", "wss://")
                 .replaceFirst("^http://", "ws://");
         return wsBase + "/process/pty/" + sessionId + "/connect";
+    }
+
+    private String buildPtyCreateConnectUrl(String toolboxBaseUrl, String id, int cols, int rows) {
+        if (toolboxBaseUrl == null || toolboxBaseUrl.isEmpty()) {
+            throw new DaytonaException("Toolbox base URL is not available");
+        }
+        String wsBase = toolboxBaseUrl
+                .replaceFirst("^https://", "wss://")
+                .replaceFirst("^http://", "ws://");
+        return wsBase + "/process/pty/create-connect?id=" + id + "&cols=" + cols + "&rows=" + rows;
     }
 
     private void streamDemuxedLogsViaWebSocket(String wsUrl, Consumer<String> onStdout, Consumer<String> onStderr) {

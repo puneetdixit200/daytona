@@ -281,6 +281,13 @@ class AsyncPtyHandle:
 
         if status == "connected":
             self._connection_established = True
+        elif status == "exited":
+            exit_code = control_msg.get("exitCode")
+            if isinstance(exit_code, int):
+                self._exit_code = exit_code
+            exit_reason = control_msg.get("exitReason")
+            if isinstance(exit_reason, str):
+                self._error = exit_reason
         elif status == "error":
             self._error = cast(str, control_msg.get("error", "Unknown connection error"))
             self._connected = False

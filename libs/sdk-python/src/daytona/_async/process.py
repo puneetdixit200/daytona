@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Awaitable, Callable
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -13,7 +15,6 @@ from daytona_toolbox_api_client_async import (
     CreateSessionRequest,
     ExecuteRequest,
     ProcessApi,
-    PtyCreateRequest,
     PtyResizeRequest,
     PtySessionInfo,
     Session,
@@ -588,21 +589,53 @@ class AsyncProcess:
         Raises:
             DaytonaError: If the PTY session creation fails or the session ID is already in use.
         """
-        response = await self._api_client.create_pty_session(
-            request=PtyCreateRequest(
-                id=id,
-                cwd=cwd,
-                envs=envs,
-                cols=pty_size.cols if pty_size else None,
-                rows=pty_size.rows if pty_size else None,
-                lazy_start=True,
-            ),
-        )
+        cols = pty_size.cols if pty_size else 80
+        rows = pty_size.rows if pty_size else 24
 
-        return await self.connect_pty_session(
-            response.session_id,
-            on_data,
+        # Build query params for the combined create-connect endpoint (single round-trip)
+        params: dict[str, str] = {
+            "id": id,
+            "cols": str(cols),
+            "rows": str(rows),
+        }
+        if cwd:
+            params["cwd"] = cwd
+        if envs:
+            params["envs"] = json.dumps(envs)
+
+        # Derive the WS URL from the API client's base configuration
+        _, base_url, headers, *_ = self._api_client._connect_pty_session_serialize(
+            session_id="__placeholder__",
+            _request_auth=None,
+            _content_type=None,
+            _headers=None,
+            _host_index=None,
         )
+        url = base_url.replace("/process/pty/__placeholder__/connect", "/process/pty/create-connect")
+        url = re.sub(r"^http", "ws", url)
+        url = f"{url}?{urlencode(params)}"
+
+        ws = await self._open_ws(url, headers)
+
+        async def resize_handler(pty_size_arg: PtySize) -> PtySessionInfo:
+            return await self.resize_pty_session(id, pty_size_arg)
+
+        async def kill_handler() -> None:
+            await self.kill_pty_session(id)
+
+        handle = AsyncPtyHandle(
+            ws,
+            on_data,
+            session_id=id,
+            handle_resize=resize_handler,
+            handle_kill=kill_handler,
+        )
+        try:
+            await handle.wait_for_connection()
+        except BaseException:
+            await handle.disconnect()
+            raise
+        return handle
 
     @intercept_errors(message_prefix="Failed to connect PTY session: ")
     @with_instrumentation()

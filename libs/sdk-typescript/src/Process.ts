@@ -10,7 +10,6 @@ import type {
   SessionExecuteRequest,
   SessionExecuteResponse as ApiSessionExecuteResponse,
   CodeRunRequest,
-  PtyCreateRequest,
   PtySessionInfo,
 } from '@daytona/toolbox-api-client'
 import type { ExecuteResponse } from './types/ExecuteResponse'
@@ -531,18 +530,33 @@ export class Process {
    */
   @WithInstrumentation()
   public async createPty(options?: PtyCreateOptions & PtyConnectOptions): Promise<PtyHandle> {
-    const request: PtyCreateRequest = {
-      id: options.id,
-      cwd: options.cwd,
-      envs: options.envs,
-      cols: options.cols,
-      rows: options.rows,
-      lazyStart: true,
-    }
+    const id = options.id
+    const cols = options.cols ?? 80
+    const rows = options.rows ?? 24
 
-    const response = await this.apiClient.createPtySession(request)
+    // Build query params for the combined create-connect endpoint (single round-trip)
+    const params = new URLSearchParams({
+      id,
+      cols: String(cols),
+      rows: String(rows),
+    })
+    if (options.cwd) params.set('cwd', options.cwd)
+    if (options.envs) params.set('envs', JSON.stringify(options.envs))
 
-    return await this.connectPty(response.data.sessionId, options)
+    const wsUrl = `${this.clientConfig.basePath.replace(/^http/, 'ws')}/process/pty/create-connect?${params.toString()}`
+
+    const ws = await createSandboxWebSocket(wsUrl, this.clientConfig.baseOptions?.headers || {}, this.getPreviewToken)
+
+    const handle = new PtyHandle(
+      ws,
+      (handleCols: number, handleRows: number) => this.resizePtySession(id, handleCols, handleRows),
+      () => this.killPtySession(id),
+      options.onData,
+      id,
+    )
+    await handle.waitForConnection()
+
+    return handle
   }
 
   /**

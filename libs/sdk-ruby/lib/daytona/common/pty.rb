@@ -244,6 +244,10 @@ module Daytona
       when WebSocketControlStatus::CONNECTED
         logger.debug('[control] connected')
         @status = Status::CONNECTED
+      when WebSocketControlStatus::EXITED
+        logger.debug("[control] exited: code=#{data[:exitCode]}")
+        @exit_code = data[:exitCode]
+        @error = data[:exitReason] if data[:exitReason]
       when WebSocketControlStatus::ERROR
         logger.debug("[control] error: #{error.inspect}")
         @status = Status::ERROR
@@ -302,6 +306,7 @@ module Daytona
     module WebSocketControlStatus
       ALL = [
         CONNECTED = 'connected',
+        EXITED = 'exited',
         ERROR = 'error'
       ].freeze
     end

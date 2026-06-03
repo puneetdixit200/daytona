@@ -23,6 +23,9 @@ import { ForkSandboxDto } from '../dto/fork-sandbox.dto'
 import { ResizeSandboxDto } from '../dto/resize-sandbox.dto'
 import { SandboxState } from '../enums/sandbox-state.enum'
 import { SandboxClass } from '../enums/sandbox-class.enum'
+import { isRegistryBasedSandboxClass } from '../utils/sandbox-class.util'
+import { OpenFeature } from '@openfeature/server-sdk'
+import { FeatureFlags } from '../../common/constants/feature-flags'
 import { SandboxDesiredState } from '../enums/sandbox-desired-state.enum'
 import { resolveGpuTypePreferences } from '../utils/gpu-type-preferences.util'
 import { RunnerClass } from '../enums/runner-class.enum'
@@ -1078,6 +1081,25 @@ export class SandboxService {
     return sandbox
   }
 
+  /**
+   * Windows sandboxes are GA for snapshot/fork; every other class still rides the
+   * SANDBOX_LINUX_VM PostHog flag so existing flag-enabled orgs keep current access.
+   */
+  private async assertSnapshotForkAccess(sandboxClass: SandboxClass, organizationId: string): Promise<void> {
+    if (sandboxClass === SandboxClass.WINDOWS) {
+      return
+    }
+
+    const flagEnabled = await OpenFeature.getClient().getBooleanValue(FeatureFlags.SANDBOX_LINUX_VM, false, {
+      targetingKey: organizationId,
+      organizationId,
+    })
+
+    if (!flagEnabled) {
+      throw new ForbiddenException('Required feature flags are not enabled')
+    }
+  }
+
   async forkSandbox(sandboxIdOrName: string, organization: Organization, dto: ForkSandboxDto): Promise<Sandbox> {
     let pendingCpuIncrement: number | undefined
     let pendingMemoryIncrement: number | undefined
@@ -1085,6 +1107,8 @@ export class SandboxService {
     let pendingGpuIncrement: number | undefined
 
     const sourceSandbox = await this.findOneByIdOrName(sandboxIdOrName, organization.id)
+
+    await this.assertSnapshotForkAccess(sourceSandbox.sandboxClass, organization.id)
 
     const region = await this.regionService.findOne(sourceSandbox.region)
     if (!region) {
@@ -1299,6 +1323,10 @@ export class SandboxService {
 
     const sandbox = await this.findOneByIdOrName(sandboxIdOrName, organization.id)
 
+    await this.assertSnapshotForkAccess(sandbox.sandboxClass, organization.id)
+
+    const includeMemory = dto.includeMemory ?? false
+
     try {
       if (![SandboxState.STARTED, SandboxState.STOPPED].includes(sandbox.state)) {
         throw new BadRequestError('Sandbox must be in started or stopped state to create a snapshot')
@@ -1318,6 +1346,17 @@ export class SandboxService {
         throw new HttpException('Snapshotting is not supported for this sandbox', HttpStatus.UNPROCESSABLE_ENTITY)
       }
 
+      if (sandbox.sandboxClass === SandboxClass.WINDOWS) {
+        if (includeMemory && sandbox.state !== SandboxState.STARTED) {
+          throw new BadRequestError('Snapshots with memory require the Windows sandbox to be running (STARTED)')
+        }
+        if (!includeMemory && sandbox.state !== SandboxState.STOPPED) {
+          throw new BadRequestError('Filesystem-only snapshots require the Windows sandbox to be stopped (STOPPED)')
+        }
+      } else if (includeMemory) {
+        throw new BadRequestError('includeMemory is only supported for Windows sandboxes')
+      }
+
       this.organizationService.assertOrganizationIsNotSuspended(organization)
 
       const region = await this.regionService.findOne(sandbox.region)
@@ -1325,12 +1364,14 @@ export class SandboxService {
         throw new NotFoundException(`Region with ID ${sandbox.region} not found`)
       }
 
-      const registry = (await this.dockerRegistryService.getAvailableInternalRegistry(sandbox.region)) ?? undefined
-
-      if (runner.runnerClass === RunnerClass.CONTAINER && !registry) {
-        throw new BadRequestError(
-          'No internal registry is available for this sandbox region; cannot snapshot a Docker sandbox',
-        )
+      let registry: DockerRegistry | undefined
+      if (isRegistryBasedSandboxClass(sandbox.sandboxClass)) {
+        registry = (await this.dockerRegistryService.getAvailableInternalRegistry(sandbox.region)) ?? undefined
+        if (runner.runnerClass === RunnerClass.CONTAINER && !registry) {
+          throw new BadRequestError(
+            'No internal registry is available for this sandbox region; cannot snapshot a Docker sandbox',
+          )
+        }
       }
 
       const { pendingSnapshotCountIncremented } = await this.snapshotService.validateOrganizationQuotas(
@@ -1391,7 +1432,7 @@ export class SandboxService {
         })
       } else {
         try {
-          await runnerAdapter.createSnapshotFromSandbox(sandbox.id, dto.name, organization.id, registry)
+          await runnerAdapter.createSnapshotFromSandbox(sandbox.id, dto.name, organization.id, registry, includeMemory)
         } catch (error) {
           await this.sandboxRepository.updateWhere(sandbox.id, {
             updateData: {

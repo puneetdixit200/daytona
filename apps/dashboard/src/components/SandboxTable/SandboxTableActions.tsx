@@ -5,7 +5,7 @@
 
 import { FeatureFlags } from '@/enums/FeatureFlags'
 import { useRegions } from '@/hooks/useRegions'
-import { SandboxState } from '@daytona/api-client'
+import { SandboxClass, SandboxState } from '@daytona/api-client'
 import { Loader2, MoreHorizontal, Play, Square, Terminal, Wrench } from 'lucide-react'
 import { useFeatureFlagEnabled } from 'posthog-js/react'
 import { useMemo } from 'react'
@@ -43,6 +43,8 @@ export function SandboxTableActions({
   const linuxVmEnabled = useFeatureFlagEnabled(FeatureFlags.SANDBOX_LINUX_VM)
   const { getRegionName } = useRegions()
   const isExperimentalRegion = (getRegionName(sandbox.target) ?? '').toLowerCase() === 'experimental'
+  const isWindowsSandbox = sandbox.sandboxClass === SandboxClass.WINDOWS
+  const snapshotAndForkEnabled = isWindowsSandbox || (linuxVmEnabled && isExperimentalRegion)
   const primaryActionTooltip =
     sandbox.state === SandboxState.STARTING
       ? 'Starting sandbox'
@@ -110,8 +112,7 @@ export function SandboxTableActions({
       }
 
       if (
-        linuxVmEnabled &&
-        isExperimentalRegion &&
+        snapshotAndForkEnabled &&
         (sandbox.state === SandboxState.STARTED || sandbox.state === SandboxState.STOPPED)
       ) {
         items.push({
@@ -129,7 +130,7 @@ export function SandboxTableActions({
         })
       }
 
-      if (linuxVmEnabled && isExperimentalRegion) {
+      if (snapshotAndForkEnabled) {
         items.push({
           key: 'view-forks',
           label: 'View Fork Tree',
@@ -188,8 +189,7 @@ export function SandboxTableActions({
     onScreenRecordings,
     onFork,
     onViewForks,
-    linuxVmEnabled,
-    isExperimentalRegion,
+    snapshotAndForkEnabled,
     sandbox.target,
   ])
 

@@ -44,7 +44,7 @@ func ProxyRequest(logger *slog.Logger) gin.HandlerFunc {
 			}
 		}
 
-		proxy.NewProxyRequestHandler(getProxyTarget, nil, proxy.WithTransport(proxy.EphemeralTransport), proxy.WithLabel("runner→daemon"))(ctx)
+		proxy.NewProxyRequestHandler(getProxyTarget, nil)(ctx)
 	}
 }
 

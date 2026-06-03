@@ -188,12 +188,12 @@ func StartProxy(ctx context.Context, config *config.Config) error {
 					}
 
 					if regexp.MustCompile(`^/snapshots/[\w-]+/build-logs$`).MatchString(ctx.Request.URL.Path) {
-						common_proxy.NewProxyRequestHandler(proxy.getSnapshotTarget, nil, common_proxy.WithTransport(common_proxy.EphemeralTransport), common_proxy.WithLabel("proxy→runner"))(ctx)
+						common_proxy.NewProxyRequestHandler(proxy.getSnapshotTarget, nil)(ctx)
 						return
 					}
 
 					if regexp.MustCompile(`^/sandboxes/[\w-]+/build-logs$`).MatchString(ctx.Request.URL.Path) {
-						common_proxy.NewProxyRequestHandler(proxy.getSandboxBuildTarget, nil, common_proxy.WithTransport(common_proxy.EphemeralTransport), common_proxy.WithLabel("proxy→runner"))(ctx)
+						common_proxy.NewProxyRequestHandler(proxy.getSandboxBuildTarget, nil)(ctx)
 						return
 					}
 				}
@@ -218,7 +218,7 @@ func StartProxy(ctx context.Context, config *config.Config) error {
 					return nil
 				}
 
-				common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, modifyResponse, common_proxy.WithTransport(common_proxy.EphemeralTransport), common_proxy.WithLabel("proxy→runner"))(ctx)
+				common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, modifyResponse)(ctx)
 				return
 			}
 
@@ -232,7 +232,7 @@ func StartProxy(ctx context.Context, config *config.Config) error {
 			return
 		}
 
-		common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, nil, common_proxy.WithTransport(common_proxy.EphemeralTransport), common_proxy.WithLabel("proxy→runner"))(ctx)
+		common_proxy.NewProxyRequestHandler(proxy.GetProxyTarget, nil)(ctx)
 	})
 
 	httpServer := &http.Server{

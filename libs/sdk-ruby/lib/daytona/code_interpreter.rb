@@ -141,7 +141,7 @@ module Daytona
       end
 
       no_timeout = timeout.is_a?(Numeric) && timeout <= 0
-      max_wait = no_timeout ? nil : (timeout || 600) + 3
+      max_wait = no_timeout ? nil : (timeout || 600) + 30
       start_time = Time.now
       completion_reason = nil
 

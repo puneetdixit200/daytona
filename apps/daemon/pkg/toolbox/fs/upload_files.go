@@ -6,7 +6,6 @@ package fs
 import (
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -51,7 +50,6 @@ func UploadFiles(c *gin.Context) {
 		}
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("reading part: %v", err))
-			slog.Error("[UPLOAD-DEBUG] NextPart error", "error", err)
 			break
 		}
 
@@ -98,7 +96,6 @@ func UploadFiles(c *gin.Context) {
 			n, copyErr := io.Copy(f, part)
 			if copyErr != nil {
 				errs = append(errs, fmt.Sprintf("%s: write: %v", dest, copyErr))
-				slog.Error("[UPLOAD-DEBUG] io.Copy failed", "dest", dest, "bytesWritten", n, "error", copyErr)
 			}
 			// Inspect Close() — on FUSE-backed filesystems (e.g. mount-s3 for
 			// volume mounts) the actual remote write/CompleteMultipartUpload
@@ -118,12 +115,10 @@ func UploadFiles(c *gin.Context) {
 	drainBody(c)
 
 	if len(errs) > 0 {
-		slog.Error("[UPLOAD-DEBUG] upload completed with errors", "errors", errs, "files", files)
 		c.JSON(http.StatusBadRequest, gin.H{"errors": errs, "files": files})
 		return
 	}
 
-	slog.Info("[UPLOAD-DEBUG] upload completed OK", "files", files)
 	c.JSON(http.StatusOK, gin.H{"files": files})
 }
 
